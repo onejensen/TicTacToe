@@ -37,7 +37,7 @@ flutter --version # Should show Flutter 3.24.x or higher
 ### Step 1: Clone the Repository
 
 ```bash
-git clone https://gitea.kood.tech/juanjosecollgarcia/join-the-fun
+git clone https://gitea.kood.tech/juanjosecollgarcia/multiplayer
 cd join-the-fun
 ```
 
