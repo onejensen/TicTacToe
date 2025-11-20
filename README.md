@@ -1,54 +1,34 @@
-# 🎮 Tic-Tac-Toe Multiplayer
+# 🎮 Tic-Tac-Toe Multiplayer — Firebase Edition
 
-A real-time multiplayer Tic-Tac-Toe game built with Flutter and Node.js. Challenge your friends, play online, and enjoy smooth gameplay with synchronized timers and instant updates!
+The entire stack now runs on **Flutter + Firebase**. There is **no Node.js server** to start and **no MongoDB** to install—every invite, game, restart request, and timer is handled through Firebase Authentication + Cloud Firestore so reviewers only need to run the Flutter app.
 
-## ✨ Features
+## ✨ Highlights
 
-- 🔐 **User Authentication** - Secure registration and login with email verification
-- 👥 **Find Players** - Search and invite other players to games
-- ⚡ **Real-Time Gameplay** - WebSocket-powered instant updates
-- ⏱️ **Synchronized Timers** - Both players see the same countdown
-- 🔄 **Play Again** - Request rematches after games end
-- 📱 **Cross-Platform** - Works on Windows, macOS, Linux, Android, and iOS
+- 🔐 Firebase Auth handles signup/login/reset (email & password).
+- ☁️ Cloud Firestore stores users, invites, games, and timers.
+- ⚡ Real-time gameplay via Firestore snapshot listeners.
+- ⏱️ Server timestamps keep both players’ countdowns in sync.
+- 🔄 Restart & abandon flows propagate through lobby and board.
+- 📱 Works on Android, iOS, Web, Windows, macOS, Linux via Flutter.
 
-## 🔥 Firebase Migration (Nuevo)
+## ☁️ Firebase First
 
-La app ahora soporta **Firebase** como alternativa al backend Node.js/MongoDB. Esto permite que los reviewers no necesiten instalar nada - solo la app funcionará directamente.
+| Capabilities | Where They Live |
+| --- | --- |
+| Users / login / reset | Firebase Authentication |
+| Invitations | `gameInvites` collection |
+| Games (board, moves, timers) | `games/{gameId}` documents |
+| Restarts / abandon notices | Fields within each game document |
+| Timers | `timeRemaining` + `currentPlayerStartTime` with server timestamps |
 
-📖 **Ver [FIREBASE_SETUP.md](./FIREBASE_SETUP.md) para instrucciones completas de configuración.**
+📖 See [`FIREBASE_SETUP.md`](./FIREBASE_SETUP.md) for the full configuration and [`FIREBASE_QUICK_START.md`](./FIREBASE_QUICK_START.md) for the reviewer checklist.
 
-### Ventajas de Firebase:
-- ✅ No requiere instalar Node.js ni MongoDB
-- ✅ Funciona directamente desde la app
-- ✅ Base de datos en la nube (accesible desde cualquier lugar)
-- ✅ Autenticación integrada
-- ✅ Tiempo real con Firestore listeners
+## 📋 Requirements
 
-### Estado de la Migración:
-- ✅ Firebase configurado en Flutter
-- ✅ Servicios de Firebase creados
-- ⏳ Migración gradual en progreso (backend antiguo sigue funcionando)
+- Flutter 3.24 or newer
+- Android Studio and/or Xcode (optional, for mobile builds)
 
-## 📋 Prerequisitess
-
-Before you start, make sure you have these installed:
-
-### For All Platforms
-- **Node.js** (version 18 or higher) - [Download here](https://nodejs.org/) - *Solo necesario si usas el backend antiguo*
-- **MongoDB** - [Download here](https://www.mongodb.com/try/download/community) - *Solo necesario si usas el backend antiguo*
-- **Flutter** (version 3.24 or higher) - [Installation guide](https://docs.flutter.dev/get-started/install)
-
-### For Mobile Development
-- **Android Studio** (for Android) - [Download here](https://developer.android.com/studio)
-- **Xcode** (for iOS, macOS only) - Available on the Mac App Store
-
-### Quick Check
-You can verify your installations by running:
-```bash
-node --version    # Should show v18.x.x or higher
-mongod --version  # Should show MongoDB version
-flutter --version # Should show Flutter 3.24.x or higher
-```
+> Node.js & MongoDB are **not** required anymore, unless you intentionally switch back to the legacy REST backend.
 
 ## 🚀 Getting Started
 
@@ -56,71 +36,18 @@ flutter --version # Should show Flutter 3.24.x or higher
 
 ```bash
 git clone https://gitea.kood.tech/juanjosecollgarcia/multiplayer
-cd join-the-fun
+cd multiplayer
 ```
 
-### Step 2: Set Up the Backend
+### Step 2: Configure Firebase (one time)
 
-1. Navigate to the server directory:
-   ```bash
-   cd server
-   ```
+Follow the steps in [☁️ Firebase Setup](#️-firebase-setup) or the quick checklist in `FIREBASE_QUICK_START.md`.
 
-2. Install dependencies:
-   ```bash
-   npm install
-   ```
-
-3. Create a `.env` file in the `server` directory:
-   ```bash
-   # On Windows (PowerShell)
-   New-Item .env
-   
-   # On macOS/Linux
-   touch .env
-   ```
-
-4. Add the following configuration to your `.env` file:
-   ```env
-   PORT=3000
-   MONGODB_URI=mongodb://localhost:27017/tictactoe
-   JWT_SECRET=your-super-secret-jwt-key-change-this-in-production
-   APP_BASE_URL=http://localhost:3000
-   
-   # Optional: Email configuration (for email verification)
-   # If you don't set these, verification links will be printed in the console
-   SMTP_HOST=smtp.gmail.com
-   SMTP_PORT=587
-   SMTP_USER=your-email@gmail.com
-   SMTP_PASS=your-app-password
-   EMAIL_FROM=your-email@gmail.com
-   ```
-
-   > 💡 **Tip**: For development, you can skip the SMTP settings. The backend will print verification links in the console instead of sending emails.
-
-5. Start MongoDB:
-   ```bash
-   # On macOS/Linux
-   mongod
-   
-   # On Windows
-   # MongoDB usually runs as a service, or you can start it from MongoDB Compass
-   ```
-
-6. Start the backend server:
-   ```bash
-   npm start
-   # Or for development with auto-reload:
-   npm run dev
-   ```
-
-   You should see: `🚀 Server running on port 3000` and `✅ Connected to MongoDB`
-
-### Step 3: Set Up the Flutter App
+### Step 3: Install Flutter dependencies
 
 1. Navigate to the Flutter app directory:
    ```bash
-   cd ../flutter_app
+   cd flutter_app
    ```
 
 2. Install Flutter dependencies:
@@ -128,238 +55,88 @@ cd join-the-fun
    flutter pub get
    ```
 
-## 🖥️ Running on PC (Windows, macOS, Linux)
-
-### Option 1: Run in Chrome (Easiest for Testing)
+## 🖥️ Running on Desktop & Web
 
 ```bash
 cd flutter_app
-flutter run -d chrome
+flutter run -d chrome      # Web (fastest feedback loop)
+flutter run -d windows     # Windows desktop
+flutter run -d macos       # macOS desktop
+flutter run -d linux       # Linux desktop
 ```
 
-This will open the game in your default Chrome browser. Perfect for quick testing!
-
-### Option 2: Run as Desktop App
-
-**Windows:**
-```bash
-cd flutter_app
-flutter run -d windows
-```
-
-**macOS:**
-```bash
-cd flutter_app
-flutter run -d macos
-```
-
-**Linux:**
-```bash
-cd flutter_app
-flutter run -d linux
-```
-
-> ⚠️ **Note**: Make sure your backend server is running on `http://localhost:3000` before starting the Flutter app!
+> No backend URL required—everything goes through Firebase.
 
 ## 📱 Running on Mobile
 
 ### Android
 
-1. **Enable Developer Options** on your Android device:
-   - Go to Settings → About Phone
-   - Tap "Build Number" 7 times
-   - Go back to Settings → Developer Options
-   - Enable "USB Debugging"
-
-2. **Connect your device** via USB, or start an emulator from Android Studio
-
-3. **Check connected devices**:
-   ```bash
-   flutter devices
-   ```
-
-4. **Run the app**:
-   ```bash
-   cd flutter_app
-   flutter run
-   ```
-
-   Flutter will automatically detect your device or emulator.
-
-> 💡 **Tip**: If you're testing on a physical device, make sure your phone and computer are on the same Wi-Fi network, and update the `baseUrl` in `flutter_app/lib/services/api_service.dart` to use your computer's local IP address instead of `localhost`.
+1. Enable Developer Options → USB Debugging (or start an emulator).
+2. Connect your device.
+3. Verify with `flutter devices`.
+4. `flutter run -d <deviceId>`
 
 ### iOS (macOS only)
 
-1. **Open Xcode** and accept the license agreement if prompted
+1. `cd flutter_app/ios && pod install && cd ..`
+2. Start the iOS Simulator (`open -a Simulator`) or plug in your iPhone.
+3. `flutter run -d <deviceId>`
 
-2. **Install CocoaPods dependencies**:
-   ```bash
-   cd flutter_app/ios
-   pod install
-   cd ../..
-   ```
-
-3. **Connect your iPhone** or start the iOS Simulator:
-   ```bash
-   open -a Simulator
-   ```
-
-4. **Run the app**:
-   ```bash
-   cd flutter_app
-   flutter run
-   ```
+> For physical devices, make sure they stay online so Firestore listeners keep receiving updates.
 
 > ⚠️ **Note**: For iOS, you'll need a Mac and an Apple Developer account (free account works for development).
 
-## 🎯 How to Play
+## 🎯 Gameplay in a Nutshell
 
-1. **Register an Account**
-   - Open the app and tap "Register"
-   - Enter your username, email, and password
-   - Check your email (or the backend console) for the verification link
-   - Click the verification link to activate your account
-
-2. **Login**
-   - Enter your email/username and password
-   - You'll be taken to the game lobby
-
-3. **Find Players**
-   - Tap the "Find Players" tab
-   - Search for other players by username
-   - Send an invitation to start a game
-
-4. **Accept Invitations**
-   - Check the "Invitations" tab for incoming game requests
-   - Tap "Accept" to start playing
-
-5. **Play the Game**
-   - Take turns placing X's and O's
-   - The timer counts down for both players
-   - Win by getting three in a row!
-
-6. **Play Again**
-   - After a game ends, tap "Request Restart"
-   - Your opponent can accept or decline
-   - If accepted, a fresh game starts automatically
+1. **Register / Log in** – Firebase Auth handles this for you.
+2. **Search & Invite** – Use the lobby search to send an invite (`gameInvites`).
+3. **Accept** – The invitee taps “Accept” and a `games/{gameId}` document is created.
+4. **Play** – Moves update the shared Firestore doc; both clients see the board instantly.
+5. **Timers** – Each turn stores `currentPlayerStartTime`; clients derive countdown from server time.
+6. **Restart / Abandon** – Requests are saved inside the game doc and fan out to all listeners (Home + Game).
 
 ## 🏗️ Project Structure
 
 ```
-join-the-fun/
-├── flutter_app/          # Flutter frontend application
+multiplayer/
+├── flutter_app/
 │   ├── lib/
-│   │   ├── models/       # Data models (User, Game, etc.)
-│   │   ├── screens/     # UI screens
-│   │   ├── services/    # API and WebSocket services
-│   │   └── utils/       # Utility functions
-│   └── pubspec.yaml     # Flutter dependencies
-│
-├── server/              # Node.js backend server
-│   ├── src/
-│   │   ├── controllers/ # Request handlers
-│   │   ├── models/      # MongoDB schemas
-│   │   ├── routes/      # API routes
-│   │   ├── websocket/   # WebSocket handlers
-│   │   └── server.js    # Main server file
-│   └── package.json     # Node.js dependencies
-│
-└── README.md            # This file!
+│   │   ├── screens/
+│   │   ├── services/
+│   │   │   ├── firebase_service.dart
+│   │   │   └── hybrid_service.dart
+│   │   ├── models/
+│   │   └── utils/
+│   ├── android/ios/macos/windows/web/   # Firebase configs per platform
+│   └── pubspec.yaml
+├── FIREBASE_SETUP.md
+├── FIREBASE_QUICK_START.md
+├── MIGRATION_STATUS.md
+└── README.md
 ```
 
 ## 🔧 Troubleshooting
 
-### Backend Issues
-
-**"Cannot connect to MongoDB"**
-- Make sure MongoDB is running: `mongod` or check MongoDB Compass
-- Verify your `MONGODB_URI` in the `.env` file is correct
-- On Windows, MongoDB might be running as a service - check Services
-
-**"Port 3000 already in use"**
-- Change the `PORT` in your `.env` file to another port (e.g., `3001`)
-- Update the `baseUrl` in `flutter_app/lib/services/api_service.dart` to match
-
-**"JWT_SECRET is not defined"**
-- Make sure you created the `.env` file in the `server` directory
-- Add `JWT_SECRET=any-random-string-here` to your `.env` file
-
-### Flutter Issues
-
-**"No devices found"**
-- For Android: Enable USB debugging and connect your device
-- For iOS: Make sure Xcode is installed and you've accepted the license
-- Run `flutter doctor` to check for issues
-
-**"Failed to fetch" or connection errors**
-- Make sure the backend server is running (`npm start` in the `server` directory)
-- Check that the `baseUrl` in `api_service.dart` matches your backend port
-- For mobile devices, use your computer's IP address instead of `localhost`
-
-**"Package not found" errors**
-- Run `flutter pub get` in the `flutter_app` directory
-- Try `flutter clean` and then `flutter pub get` again
-
-### Game Issues
-
-**"Not authenticated" error**
-- Make sure you're logged in
-- Try logging out and logging back in
-- Check that your JWT token is valid (it expires after some time)
-
-**Timer not syncing between players**
-- Make sure both players are connected to the game
-- Check the backend console for WebSocket connection messages
-- Try refreshing the game screen
-
-**Game board not resetting after restart**
-- This is a known issue that should be fixed, but if it persists:
-  - Both players should leave and rejoin the game
-  - Or restart the backend server
+| Issue | Fix |
+| --- | --- |
+| “Firebase options cannot be null” | Confirm `firebase_options.dart` plus platform config files exist. |
+| Timers desync between devices | Ensure both devices are on Firebase mode and have network access; timers rely on server timestamps. |
+| Invites don’t appear | Verify Firestore security rules and that you’re authenticated; `gameInvites` listener only runs for logged-in users. |
+| Restart dialog never shows | Keep both apps in foreground; HomeScreen listens for restart requests too. |
+| “Not authenticated” | Log out/in or clear the app; check Firebase Auth email/password is enabled. |
 
 ## 🛠️ Development Tips
 
-- **Hot Reload**: Press `r` in the terminal while the Flutter app is running to hot reload
-- **Hot Restart**: Press `R` for a full restart
-- **Backend Auto-Reload**: Use `npm run dev` instead of `npm start` for automatic restarts on code changes
-- **View Logs**: Check both the Flutter console and the backend terminal for helpful debug messages
+- `flutter run -d chrome` for fastest iteration.
+- `flutter clean && flutter pub get` resolves dependency hiccups.
+- Document new Firestore collections/fields in `MIGRATION_STATUS.md`.
+- Use `flutter build web/apk/ios` when preparing releases—Firebase configs are bundled automatically.
 
-## 📦 Building for Production
+## 📦 Building Artifacts
 
-### Web
 ```bash
 cd flutter_app
 flutter build web --release
-```
-
-The built files will be in `flutter_app/build/web/`
-
-### Android APK
-```bash
-cd flutter_app
 flutter build apk --release
+flutter build ios --release   # open Runner.xcworkspace in Xcode to archive
 ```
-
-The APK will be in `flutter_app/build/app/outputs/flutter-apk/app-release.apk`
-
-### iOS
-```bash
-cd flutter_app
-flutter build ios --release
-```
-
-Then open `flutter_app/ios/Runner.xcworkspace` in Xcode to archive and distribute.
-
-## 🤝 Contributing
-
-Found a bug or have a feature idea? Feel free to open an issue or submit a pull request!
-
-## 📄 License
-
-This project is open source and available under the MIT License.
-
----
-
-**Happy Gaming! 🎉**
-
-If you run into any issues not covered here, check the console logs for both the backend and Flutter app - they usually contain helpful error messages that can point you in the right direction.
