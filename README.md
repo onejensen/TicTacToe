@@ -11,13 +11,31 @@ A real-time multiplayer Tic-Tac-Toe game built with Flutter and Node.js. Challen
 - 🔄 **Play Again** - Request rematches after games end
 - 📱 **Cross-Platform** - Works on Windows, macOS, Linux, Android, and iOS
 
+## 🔥 Firebase Migration (Nuevo)
+
+La app ahora soporta **Firebase** como alternativa al backend Node.js/MongoDB. Esto permite que los reviewers no necesiten instalar nada - solo la app funcionará directamente.
+
+📖 **Ver [FIREBASE_SETUP.md](./FIREBASE_SETUP.md) para instrucciones completas de configuración.**
+
+### Ventajas de Firebase:
+- ✅ No requiere instalar Node.js ni MongoDB
+- ✅ Funciona directamente desde la app
+- ✅ Base de datos en la nube (accesible desde cualquier lugar)
+- ✅ Autenticación integrada
+- ✅ Tiempo real con Firestore listeners
+
+### Estado de la Migración:
+- ✅ Firebase configurado en Flutter
+- ✅ Servicios de Firebase creados
+- ⏳ Migración gradual en progreso (backend antiguo sigue funcionando)
+
 ## 📋 Prerequisitess
 
 Before you start, make sure you have these installed:
 
 ### For All Platforms
-- **Node.js** (version 18 or higher) - [Download here](https://nodejs.org/)
-- **MongoDB** - [Download here](https://www.mongodb.com/try/download/community)
+- **Node.js** (version 18 or higher) - [Download here](https://nodejs.org/) - *Solo necesario si usas el backend antiguo*
+- **MongoDB** - [Download here](https://www.mongodb.com/try/download/community) - *Solo necesario si usas el backend antiguo*
 - **Flutter** (version 3.24 or higher) - [Installation guide](https://docs.flutter.dev/get-started/install)
 
 ### For Mobile Development

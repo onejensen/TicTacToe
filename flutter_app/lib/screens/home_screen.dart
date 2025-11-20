@@ -1,8 +1,11 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../models/user.dart';
 import '../models/game_invite.dart';
 import '../services/api_service.dart';
+import '../services/hybrid_service.dart';
+import '../services/firebase_service.dart';
 import '../utils/snackbar_utils.dart';
 import '../services/websocket_service.dart';
 import 'search_users_screen.dart';
@@ -21,18 +24,55 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   List<GameInvite> _invites = [];
   bool _isLoading = true;
+  StreamSubscription<List<GameInvite>>? _invitesSubscription;
+  StreamSubscription<Map<String, dynamic>?>? _acceptedInvitesSubscription;
+  StreamSubscription<Map<String, dynamic>?>? _restartRequestsSubscription;
+  StreamSubscription<Map<String, dynamic>?>? _abandonedGamesSubscription;
+  Set<String> _processedInvites = {}; // Para evitar procesar la misma invitación múltiples veces
+  Set<String> _processedRestartRequests = {}; // Para evitar procesar la misma solicitud de reinicio múltiples veces
+  Set<String> _processedAbandonedGames = {}; // Para evitar procesar el mismo abandono múltiples veces
 
   @override
   void initState() {
     super.initState();
     _connectWebSocket();
-    _loadInvites();
-    // Auto-refresh invites every 5 seconds
-    Future.delayed(const Duration(seconds: 5), _autoRefresh);
+    _setupInvitesStream();
+    _setupAcceptedInvitesListener();
+    _setupRestartRequestsListener();
+    _setupAbandonedGamesListener();
+  }
+
+  void _setupInvitesStream() {
+    final hybridService = context.read<HybridService>();
+    final stream = hybridService.getPendingInvitesStream();
+    
+    if (stream != null) {
+      // Usar stream de Firestore para actualizaciones en tiempo real
+      _invitesSubscription = stream.listen(
+        (invites) {
+          if (mounted) {
+            setState(() {
+              _invites = invites;
+              _isLoading = false;
+            });
+          }
+        },
+        onError: (error) {
+          print('❌ Error en stream de invitaciones: $error');
+          if (mounted) {
+            setState(() => _isLoading = false);
+          }
+        },
+      );
+    } else {
+      // Fallback a polling si no hay stream disponible
+      _loadInvites();
+      Future.delayed(const Duration(seconds: 5), _autoRefresh);
+    }
   }
 
   void _autoRefresh() {
-    if (mounted && !_isLoading) {
+    if (mounted && !_isLoading && _invitesSubscription == null) {
       _loadInvites();
       Future.delayed(const Duration(seconds: 5), _autoRefresh);
     }
@@ -40,23 +80,143 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   void dispose() {
-    // Stop auto-refresh when leaving screen
+    _invitesSubscription?.cancel();
+    _acceptedInvitesSubscription?.cancel();
+    _restartRequestsSubscription?.cancel();
+    _abandonedGamesSubscription?.cancel();
     super.dispose();
+  }
+
+  void _setupAcceptedInvitesListener() {
+    final hybridService = context.read<HybridService>();
+    if (HybridService.useFirebase) {
+      final firebaseService = context.read<FirebaseService>();
+      _acceptedInvitesSubscription = firebaseService.watchAcceptedSentInvites().listen(
+        (data) {
+          if (data != null && mounted) {
+            final gameId = data['gameId'] as String?;
+            final inviteId = data['inviteId'] as String?;
+            
+            // Evitar procesar la misma invitación múltiples veces
+            if (inviteId != null && !_processedInvites.contains(inviteId)) {
+              _processedInvites.add(inviteId);
+              
+              if (gameId != null) {
+                print('🎮 Invitación aceptada! Navegando al juego: $gameId');
+                // Navegar al juego
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => GameScreen(
+                      gameId: gameId,
+                      currentUserId: widget.user.id,
+                    ),
+                  ),
+                ).then((_) {
+                  // Limpiar el invite procesado cuando se regrese del juego
+                  _processedInvites.remove(inviteId);
+                });
+              }
+            }
+          }
+        },
+        onError: (error) {
+          print('❌ Error en stream de invitaciones aceptadas: $error');
+        },
+      );
+    }
+  }
+
+  void _setupRestartRequestsListener() {
+    final hybridService = context.read<HybridService>();
+    if (HybridService.useFirebase) {
+      final firebaseService = context.read<FirebaseService>();
+      _restartRequestsSubscription = firebaseService.watchRestartRequestsForActiveGames().listen(
+        (data) {
+          if (data != null && mounted) {
+            final gameId = data['gameId'] as String?;
+            final opponentUsername = data['opponentUsername'] as String?;
+            final expiresAt = data['expiresAt'] as DateTime?;
+            
+            // Verificar si la solicitud no ha expirado
+            if (expiresAt != null && expiresAt.isBefore(DateTime.now())) {
+              print('⚠️ Restart request expired');
+              return;
+            }
+            
+            // Evitar procesar la misma solicitud múltiples veces
+            final requestKey = '$gameId-${data['requestedBy']}';
+            if (!_processedRestartRequests.contains(requestKey)) {
+              _processedRestartRequests.add(requestKey);
+              
+              if (gameId != null && opponentUsername != null) {
+                print('🔄 Restart request received from $opponentUsername for game: $gameId');
+                _showRestartRequestDialog(gameId, opponentUsername);
+              }
+            }
+          }
+        },
+        onError: (error) {
+          print('❌ Error en stream de solicitudes de reinicio: $error');
+        },
+      );
+    }
+  }
+
+  void _showRestartRequestDialog(String gameId, String opponentUsername) {
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => AlertDialog(
+        title: const Text('🔄 Restart Request'),
+        content: Text('$opponentUsername wants to restart the game!'),
+        actions: [
+          TextButton(
+            onPressed: () {
+              Navigator.pop(context);
+              _processedRestartRequests.remove('$gameId-*');
+            },
+            child: const Text('Decline'),
+          ),
+          ElevatedButton(
+            onPressed: () {
+              Navigator.pop(context);
+              _processedRestartRequests.remove('$gameId-*');
+              // Navegar al juego para que el usuario pueda ver y responder la solicitud
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => GameScreen(
+                    gameId: gameId,
+                    currentUserId: widget.user.id,
+                  ),
+                ),
+              );
+            },
+            child: const Text('Go to Game'),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
   void didUpdateWidget(HomeScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    // Reload invites when widget updates
-    _loadInvites();
+    // Si no hay stream, recargar
+    if (_invitesSubscription == null) {
+      _loadInvites();
+    }
   }
 
   void _connectWebSocket() {
     final wsService = context.read<WebSocketService>();
-    final apiService = context.read<ApiService>();
+    final hybridService = context.read<HybridService>();
     
-    if (!wsService.isConnected && apiService.token != null) {
-      wsService.connect(apiService.token!);
+    // WebSocket solo funciona con backend antiguo (tiene token)
+    // Con Firebase, las invitaciones se actualizan en tiempo real con Firestore streams
+    if (!wsService.isConnected && hybridService.token != null) {
+      wsService.connect(hybridService.token!);
     }
 
     // Listen for new invites, accepted invites, and restart requests
@@ -74,7 +234,8 @@ class _HomeScreenState extends State<HomeScreen> {
           message['gameId'] ?? '',
         );
       } else if (message['type'] == 'restart_requested') {
-        _showRestartRequestDialog(
+        // Para WebSocket - usar el método antiguo
+        _showRestartRequestDialogWebSocket(
           message['requestedBy'] ?? 'Player',
           message['gameId'] ?? '',
         );
@@ -83,17 +244,48 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _loadInvites() async {
-    final apiService = context.read<ApiService>();
-    final invites = await apiService.getPendingInvites();
+    final hybridService = context.read<HybridService>();
+    final invites = await hybridService.getPendingInvites();
     setState(() {
       _invites = invites;
       _isLoading = false;
     });
   }
 
+  void _setupAbandonedGamesListener() {
+    if (HybridService.useFirebase) {
+      final firebaseService = context.read<FirebaseService>();
+      _abandonedGamesSubscription = firebaseService.watchAbandonedGames().listen(
+        (data) {
+          if (data != null && mounted) {
+            final gameId = data['gameId'] as String?;
+            final opponentUsername = data['opponentUsername'] as String?;
+            
+            if (gameId != null && !_processedAbandonedGames.contains(gameId)) {
+              _processedAbandonedGames.add(gameId);
+              
+              if (opponentUsername != null) {
+                SnackbarUtils.show(
+                  context,
+                  '$opponentUsername abandoned the game',
+                  backgroundColor: Colors.orange,
+                  icon: Icons.info_outline,
+                );
+              }
+            }
+          }
+        },
+        onError: (error) {
+          print('❌ Error en stream de juegos abandonados: $error');
+        },
+      );
+    }
+  }
+
   Future<void> _respondToInvite(GameInvite invite, bool accept) async {
-    final apiService = context.read<ApiService>();
-    final result = await apiService.respondToInvite(invite.id, accept);
+    final hybridService = context.read<HybridService>();
+    final result = await hybridService.respondToInvite(invite.id, accept);
+    
 
     print('📨 Invite response: $result');
 
@@ -158,7 +350,8 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  void _showRestartRequestDialog(String requestedBy, String gameId) {
+  // Método para WebSocket (backend antiguo)
+  void _showRestartRequestDialogWebSocket(String requestedBy, String gameId) {
     showDialog(
       context: context,
       barrierDismissible: false,
@@ -203,11 +396,11 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _logout() async {
-    final apiService = context.read<ApiService>();
+    final hybridService = context.read<HybridService>();
     final wsService = context.read<WebSocketService>();
     
     wsService.disconnect();
-    await apiService.clearToken();
+    await hybridService.logout();
     
     if (!mounted) return;
     Navigator.of(context).pushReplacement(
@@ -228,7 +421,9 @@ class _HomeScreenState extends State<HomeScreen> {
         ],
       ),
       body: RefreshIndicator(
-        onRefresh: _loadInvites,
+        onRefresh: () async {
+          await _loadInvites();
+        },
         child: _isLoading
             ? const Center(child: CircularProgressIndicator())
             : Column(
@@ -268,6 +463,24 @@ class _HomeScreenState extends State<HomeScreen> {
                             label: Text('Unverified'),
                             backgroundColor: Colors.orange,
                           ),
+                      ],
+                    ),
+                  ),
+                  // Sección de invitaciones
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    color: Colors.blue.shade50,
+                    child: Row(
+                      children: [
+                        const Icon(Icons.mail, color: Colors.blue),
+                        const SizedBox(width: 8),
+                        const Text(
+                          'Pending Invites',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
                       ],
                     ),
                   ),

@@ -51,6 +51,8 @@ class Game {
   final String? winner;
   final String? result;
   final List<GameMove> moves;
+  final DateTime? currentPlayerStartTime;
+  final DateTime? gameStartTime;
 
   Game({
     required this.id,
@@ -62,18 +64,17 @@ class Game {
     this.winner,
     this.result,
     required this.moves,
+    this.currentPlayerStartTime,
+    this.gameStartTime,
   });
 
   factory Game.fromJson(Map<String, dynamic> json) {
-    // Ensure board is always a list of 9 strings
     List<String> board;
     if (json['board'] != null && json['board'] is List) {
       board = List<String>.from(json['board'].map((e) {
         final str = e?.toString() ?? '';
-        // Ensure empty strings are truly empty (not null, not 'null', etc.)
         return (str.isEmpty || str == 'null' || str == 'undefined') ? '' : str;
       }));
-      // Pad or trim to exactly 9 elements
       while (board.length < 9) {
         board.add('');
       }
@@ -83,12 +84,7 @@ class Game {
     } else {
       board = ['', '', '', '', '', '', '', '', ''];
     }
-    
-    print('📋 Parsing Game from JSON:');
-    print('   Board: $board');
-    print('   Board length: ${board.length}');
-    print('   Board all empty: ${board.every((cell) => cell.isEmpty)}');
-    
+
     return Game(
       id: json['_id']?.toString() ?? json['id']?.toString() ?? '',
       player1: GamePlayer.fromJson(json['player1']),
@@ -102,6 +98,12 @@ class Game {
               ?.map((m) => GameMove.fromJson(m))
               .toList() ??
           [],
+      currentPlayerStartTime: json['currentPlayerStartTime'] != null
+          ? DateTime.parse(json['currentPlayerStartTime'])
+          : null,
+      gameStartTime: json['gameStartTime'] != null
+          ? DateTime.parse(json['gameStartTime'])
+          : null,
     );
   }
 }

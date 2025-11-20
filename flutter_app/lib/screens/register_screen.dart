@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../services/api_service.dart';
+import '../services/hybrid_service.dart';
 import '../utils/snackbar_utils.dart';
 import '../utils/validators.dart';
 
@@ -35,8 +36,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
     setState(() => _isLoading = true);
 
-    final apiService = context.read<ApiService>();
-    final result = await apiService.register(
+    final hybridService = context.read<HybridService>();
+    final result = await hybridService.register(
       _usernameController.text.trim(),
       _emailController.text.trim(),
       _passwordController.text,

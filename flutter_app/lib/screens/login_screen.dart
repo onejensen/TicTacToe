@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../services/api_service.dart';
+import '../services/hybrid_service.dart';
 import '../utils/snackbar_utils.dart';
 import 'register_screen.dart';
 import 'home_screen.dart';
@@ -32,8 +33,8 @@ class _LoginScreenState extends State<LoginScreen> {
 
     setState(() => _isLoading = true);
 
-    final apiService = context.read<ApiService>();
-    final result = await apiService.login(
+    final hybridService = context.read<HybridService>();
+    final result = await hybridService.login(
       _emailController.text.trim(),
       _passwordController.text,
     );

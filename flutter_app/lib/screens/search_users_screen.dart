@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../models/user.dart';
 import '../services/api_service.dart';
+import '../services/hybrid_service.dart';
 import '../utils/snackbar_utils.dart';
+import 'game_screen.dart';
 
 class SearchUsersScreen extends StatefulWidget {
   const SearchUsersScreen({super.key});
@@ -31,8 +33,8 @@ class _SearchUsersScreenState extends State<SearchUsersScreen> {
 
     setState(() => _isSearching = true);
 
-    final apiService = context.read<ApiService>();
-    final users = await apiService.searchUsers(query);
+    final hybridService = context.read<HybridService>();
+    final users = await hybridService.searchUsers(query);
 
     setState(() {
       _users = users;
@@ -41,8 +43,8 @@ class _SearchUsersScreenState extends State<SearchUsersScreen> {
   }
 
   Future<void> _sendInvite(User user) async {
-    final apiService = context.read<ApiService>();
-    final result = await apiService.sendGameInvite(user.id, _selectedTimeLimit);
+    final hybridService = context.read<HybridService>();
+    final result = await hybridService.sendGameInvite(user.id, _selectedTimeLimit);
 
     if (!mounted) return;
 
@@ -56,6 +58,23 @@ class _SearchUsersScreenState extends State<SearchUsersScreen> {
 
     if (result['success']) {
       Navigator.pop(context);
+      
+      // Si se aceptó automáticamente y se creó un juego, navegar al juego
+      if (result['autoAccepted'] == true && result['gameId'] != null) {
+        // Obtener el usuario actual para pasar currentUserId
+        final currentUser = await hybridService.getProfile();
+        if (currentUser != null && mounted) {
+          Navigator.pushReplacement(
+            context,
+            MaterialPageRoute(
+              builder: (_) => GameScreen(
+                gameId: result['gameId'],
+                currentUserId: currentUser.id,
+              ),
+            ),
+          );
+        }
+      }
     }
   }
 
