@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:provider/provider.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'screens/login_screen.dart';
 import 'screens/home_screen.dart';
@@ -77,28 +76,29 @@ class _SplashScreenState extends State<SplashScreen> {
   }
 
   Future<void> _checkAuth() async {
-    final prefs = await SharedPreferences.getInstance();
-    final token = prefs.getString('auth_token');
-
+    // Small delay for splash screen effect
     await Future.delayed(const Duration(seconds: 1));
 
     if (!mounted) return;
 
-    if (token != null) {
-      final apiService = context.read<ApiService>();
-      final user = await apiService.getProfile();
-      
-      if (user != null) {
-        Navigator.of(context).pushReplacement(
-          MaterialPageRoute(builder: (_) => HomeScreen(user: user)),
-        );
-        return;
+    // Check if user is already authenticated (Firebase Auth persists sessions automatically)
+    final hybridService = context.read<HybridService>();
+    final user = await hybridService.getProfile();
+    
+    if (user != null) {
+      // User is logged in, set them as online and navigate to home screen
+      if (HybridService.useFirebase) {
+        await hybridService.setOnlineStatus(true);
       }
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(builder: (_) => HomeScreen(user: user)),
+      );
+    } else {
+      // No user logged in, navigate to login screen
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(builder: (_) => const LoginScreen()),
+      );
     }
-
-    Navigator.of(context).pushReplacement(
-      MaterialPageRoute(builder: (_) => const LoginScreen()),
-    );
   }
 
   @override

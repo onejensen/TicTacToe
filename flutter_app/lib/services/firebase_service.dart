@@ -52,6 +52,8 @@ class FirebaseService {
         'username': username,
         'email': email,
         'isEmailVerified': false,
+        'isOnline': false, // User starts offline until they log in
+        'lastSeen': FieldValue.serverTimestamp(),
         'createdAt': FieldValue.serverTimestamp(),
       });
 
@@ -135,6 +137,12 @@ class FirebaseService {
 
       final userData = userDoc.data()!;
 
+      // Set user as online when they log in
+      await _firestore.collection('users').doc(user.uid).update({
+        'isOnline': true,
+        'lastSeen': FieldValue.serverTimestamp(),
+      });
+
       return {
         'success': true,
         'user': User(
@@ -142,6 +150,7 @@ class FirebaseService {
           username: userData['username'],
           email: userData['email'],
           isEmailVerified: user.emailVerified,
+          isOnline: true,
         ),
       };
     } on firebase_auth.FirebaseAuthException catch (e) {
@@ -171,6 +180,7 @@ class FirebaseService {
         username: userData['username'],
         email: userData['email'],
         isEmailVerified: firebaseUser.emailVerified,
+        isOnline: userData['isOnline'] as bool? ?? false,
       );
     } catch (e) {
       print('Error getting current user: $e');
@@ -179,7 +189,53 @@ class FirebaseService {
   }
 
   Future<void> logout() async {
+    final currentUser = _auth.currentUser;
+    if (currentUser != null) {
+      // Set user as offline when they log out
+      await _firestore.collection('users').doc(currentUser.uid).update({
+        'isOnline': false,
+        'lastSeen': FieldValue.serverTimestamp(),
+      });
+    }
     await _auth.signOut();
+  }
+
+  /// Set user online status
+  Future<void> setOnlineStatus(bool isOnline) async {
+    final currentUser = _auth.currentUser;
+    if (currentUser == null) return;
+
+    try {
+      await _firestore.collection('users').doc(currentUser.uid).update({
+        'isOnline': isOnline,
+        'lastSeen': FieldValue.serverTimestamp(),
+      });
+    } catch (e) {
+      print('Error setting online status: $e');
+    }
+  }
+
+  /// Update last seen timestamp (call periodically while app is active)
+  Future<void> updateLastSeen() async {
+    final currentUser = _auth.currentUser;
+    if (currentUser == null) return;
+
+    try {
+      await _firestore.collection('users').doc(currentUser.uid).update({
+        'lastSeen': FieldValue.serverTimestamp(),
+      });
+    } catch (e) {
+      print('Error updating last seen: $e');
+    }
+  }
+
+  /// Stream to watch a user's online status
+  Stream<bool?> watchUserOnlineStatus(String userId) {
+    return _firestore
+        .collection('users')
+        .doc(userId)
+        .snapshots()
+        .map((doc) => doc.data()?['isOnline'] as bool?);
   }
 
   Future<Map<String, dynamic>> resendVerificationEmail() async {
@@ -236,6 +292,7 @@ class FirebaseService {
           username: data['username'],
           email: data['email'],
           isEmailVerified: data['isEmailVerified'] ?? false,
+          isOnline: data['isOnline'] as bool? ?? false,
         );
       }).toList();
     } catch (e) {
@@ -808,6 +865,70 @@ class FirebaseService {
         (data['currentPlayerStartTime'] as Timestamp?)?.toDate();
     final gameStartTime =
         (data['gameStartTime'] as Timestamp?)?.toDate();
+    
+    // Get timeRemaining values, with fallback to originalTimeLimit if missing or 0
+    final originalTimeLimit = data['originalTimeLimit'] as int? ?? 600;
+    
+    // Debug: Print raw values from Firestore
+    print('🔍 Reading timeRemaining from Firestore:');
+    print('   player1Data keys: ${player1Data.keys}');
+    print('   player2Data keys: ${player2Data.keys}');
+    print('   player1Data[timeRemaining]: ${player1Data['timeRemaining']} (type: ${player1Data['timeRemaining']?.runtimeType})');
+    print('   player2Data[timeRemaining]: ${player2Data['timeRemaining']} (type: ${player2Data['timeRemaining']?.runtimeType})');
+    print('   originalTimeLimit: $originalTimeLimit');
+    
+    var player1TimeRemaining = player1Data['timeRemaining'];
+    var player2TimeRemaining = player2Data['timeRemaining'];
+    
+    // Convert to int if it's not already (handles cases where it might be a different type)
+    int? p1TimeInt;
+    int? p2TimeInt;
+    
+    if (player1TimeRemaining == null) {
+      p1TimeInt = null;
+    } else if (player1TimeRemaining is num) {
+      p1TimeInt = player1TimeRemaining.toInt();
+    } else if (player1TimeRemaining is int) {
+      p1TimeInt = player1TimeRemaining;
+    } else {
+      try {
+        p1TimeInt = int.parse(player1TimeRemaining.toString());
+      } catch (e) {
+        p1TimeInt = null;
+      }
+    }
+    
+    if (player2TimeRemaining == null) {
+      p2TimeInt = null;
+    } else if (player2TimeRemaining is num) {
+      p2TimeInt = player2TimeRemaining.toInt();
+    } else if (player2TimeRemaining is int) {
+      p2TimeInt = player2TimeRemaining;
+    } else {
+      try {
+        p2TimeInt = int.parse(player2TimeRemaining.toString());
+      } catch (e) {
+        p2TimeInt = null;
+      }
+    }
+    
+    // Use the stored value if valid (> 0), otherwise use originalTimeLimit
+    final p1Time = (p1TimeInt != null && p1TimeInt > 0) 
+        ? p1TimeInt
+        : originalTimeLimit;
+    final p2Time = (p2TimeInt != null && p2TimeInt > 0) 
+        ? p2TimeInt
+        : originalTimeLimit;
+    
+    if (p1TimeInt == null || p1TimeInt <= 0 || p2TimeInt == null || p2TimeInt <= 0) {
+      print('⚠️ Warning: Invalid timeRemaining values in Firestore.');
+      print('   Player1: raw=$player1TimeRemaining, parsed=$p1TimeInt, using=$p1Time');
+      print('   Player2: raw=$player2TimeRemaining, parsed=$p2TimeInt, using=$p2Time');
+      print('   originalTimeLimit=$originalTimeLimit');
+      print('   ✅ Applied fallback: Player1=$p1Time, Player2=$p2Time');
+    } else {
+      print('✅ Valid timeRemaining values: Player1=$p1Time, Player2=$p2Time');
+    }
 
     final moves = (data['moves'] as List?)
             ?.map((m) => GameMove(
@@ -819,19 +940,27 @@ class FirebaseService {
             .toList() ??
         [];
 
+    // Final validation - ensure times are never 0
+    final finalP1Time = p1Time > 0 ? p1Time : originalTimeLimit;
+    final finalP2Time = p2Time > 0 ? p2Time : originalTimeLimit;
+    
+    if (finalP1Time != p1Time || finalP2Time != p2Time) {
+      print('🔧 Final correction applied: Player1=$p1Time -> $finalP1Time, Player2=$p2Time -> $finalP2Time');
+    }
+    
     return Game(
       id: doc.id,
       player1: GamePlayer(
         id: player1Data['id'],
         username: player1Data['username'],
         symbol: player1Data['symbol'],
-        timeRemaining: player1Data['timeRemaining'],
+        timeRemaining: finalP1Time,
       ),
       player2: GamePlayer(
         id: player2Data['id'],
         username: player2Data['username'],
         symbol: player2Data['symbol'],
-        timeRemaining: player2Data['timeRemaining'],
+        timeRemaining: finalP2Time,
       ),
       board: board,
       currentTurn: data['currentTurn'] ?? '',
@@ -841,6 +970,7 @@ class FirebaseService {
       moves: moves,
       currentPlayerStartTime: currentPlayerStartTime,
       gameStartTime: gameStartTime,
+      originalTimeLimit: originalTimeLimit,
     );
   }
 
@@ -1061,6 +1191,21 @@ class FirebaseService {
       print('✅ Game $gameId ended by timeout, winner: $winnerId');
     } catch (e) {
       print('Error ending game by timeout: $e');
+    }
+  }
+
+  /// Terminar el juego por desconexión del oponente
+  Future<void> endGameByDisconnect(String gameId, String winnerId) async {
+    try {
+      await _firestore.collection('games').doc(gameId).update({
+        'status': 'completed',
+        'winner': winnerId,
+        'result': 'disconnect',
+        'completedAt': FieldValue.serverTimestamp(),
+      });
+      print('✅ Game $gameId ended by disconnect, winner: $winnerId');
+    } catch (e) {
+      print('Error ending game by disconnect: $e');
     }
   }
 

@@ -85,6 +85,28 @@ class HybridService {
     return await _apiService.searchUsers(query);
   }
 
+  /// Set user online status
+  Future<void> setOnlineStatus(bool isOnline) async {
+    if (shouldUseFirebase) {
+      await _firebaseService.setOnlineStatus(isOnline);
+    }
+  }
+
+  /// Update last seen timestamp
+  Future<void> updateLastSeen() async {
+    if (shouldUseFirebase) {
+      await _firebaseService.updateLastSeen();
+    }
+  }
+
+  /// Stream to watch a user's online status
+  Stream<bool?>? watchUserOnlineStatus(String userId) {
+    if (shouldUseFirebase) {
+      return _firebaseService.watchUserOnlineStatus(userId);
+    }
+    return null;
+  }
+
   // ========== GAME INVITE METHODS ==========
 
   Future<Map<String, dynamic>> sendGameInvite(

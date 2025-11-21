@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import '../services/api_service.dart';
+import '../services/hybrid_service.dart';
 import '../utils/snackbar_utils.dart';
 import '../utils/validators.dart';
 
@@ -27,8 +27,8 @@ class _PasswordRecoveryScreenState extends State<PasswordRecoveryScreen> {
 
     setState(() => _isLoading = true);
 
-    final apiService = context.read<ApiService>();
-    final result = await apiService.requestPasswordReset(
+    final hybridService = context.read<HybridService>();
+    final result = await hybridService.requestPasswordReset(
       _emailController.text.trim(),
     );
 

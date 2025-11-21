@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'dart:async';
 import '../models/user.dart';
 import '../services/api_service.dart';
 import '../services/hybrid_service.dart';
@@ -18,16 +19,31 @@ class _SearchUsersScreenState extends State<SearchUsersScreen> {
   List<User> _users = [];
   bool _isSearching = false;
   int _selectedTimeLimit = 600; // 10 minutes default
+  final Map<String, StreamSubscription<bool?>> _statusSubscriptions = {};
+  final Map<String, bool?> _userOnlineStatus = {};
 
   @override
   void dispose() {
     _searchController.dispose();
+    // Cancel all status subscriptions
+    for (var subscription in _statusSubscriptions.values) {
+      subscription.cancel();
+    }
+    _statusSubscriptions.clear();
     super.dispose();
   }
 
   Future<void> _searchUsers(String query) async {
     if (query.length < 2) {
-      setState(() => _users = []);
+      setState(() {
+        _users = [];
+        // Cancel old subscriptions
+        for (var subscription in _statusSubscriptions.values) {
+          subscription.cancel();
+        }
+        _statusSubscriptions.clear();
+        _userOnlineStatus.clear();
+      });
       return;
     }
 
@@ -35,6 +51,32 @@ class _SearchUsersScreenState extends State<SearchUsersScreen> {
 
     final hybridService = context.read<HybridService>();
     final users = await hybridService.searchUsers(query);
+
+    // Cancel old subscriptions
+    for (var subscription in _statusSubscriptions.values) {
+      subscription.cancel();
+    }
+    _statusSubscriptions.clear();
+    _userOnlineStatus.clear();
+
+    // Set up real-time status listeners for each user
+    if (HybridService.useFirebase) {
+      for (var user in users) {
+        final statusStream = hybridService.watchUserOnlineStatus(user.id);
+        if (statusStream != null) {
+          final subscription = statusStream.listen((isOnline) {
+            if (mounted) {
+              setState(() {
+                _userOnlineStatus[user.id] = isOnline;
+              });
+            }
+          });
+          _statusSubscriptions[user.id] = subscription;
+          // Set initial status
+          _userOnlineStatus[user.id] = user.isOnline;
+        }
+      }
+    }
 
     setState(() {
       _users = users;
@@ -183,11 +225,77 @@ class _SearchUsersScreenState extends State<SearchUsersScreen> {
                         itemCount: _users.length,
                         itemBuilder: (context, index) {
                           final user = _users[index];
+                          // Get real-time online status or fallback to user's initial status
+                          final isOnline = _userOnlineStatus[user.id] ?? user.isOnline ?? false;
+                          
                           return ListTile(
-                            leading: CircleAvatar(
-                              child: Text(user.username[0].toUpperCase()),
+                            leading: Stack(
+                              children: [
+                                CircleAvatar(
+                                  child: Text(user.username[0].toUpperCase()),
+                                ),
+                                Positioned(
+                                  right: 0,
+                                  bottom: 0,
+                                  child: Container(
+                                    width: 12,
+                                    height: 12,
+                                    decoration: BoxDecoration(
+                                      color: isOnline ? Colors.green : Colors.grey,
+                                      shape: BoxShape.circle,
+                                      border: Border.all(
+                                        color: Colors.white,
+                                        width: 2,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
-                            title: Text(user.username),
+                            title: Row(
+                              children: [
+                                Text(user.username),
+                                const SizedBox(width: 8),
+                                if (isOnline)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 6,
+                                      vertical: 2,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: Colors.green.shade100,
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                    child: const Text(
+                                      'Online',
+                                      style: TextStyle(
+                                        fontSize: 10,
+                                        color: Colors.green,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                  )
+                                else
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 6,
+                                      vertical: 2,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: Colors.grey.shade200,
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                    child: const Text(
+                                      'Offline',
+                                      style: TextStyle(
+                                        fontSize: 10,
+                                        color: Colors.grey,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
                             subtitle: Text(user.email),
                             trailing: ElevatedButton(
                               onPressed: () => _showInviteDialog(user),

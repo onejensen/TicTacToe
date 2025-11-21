@@ -28,7 +28,17 @@ class FirebaseTest {
       print('✅ Firestore está conectado');
       return true;
     } catch (e) {
-      print('❌ Error conectando a Firestore: $e');
+      final errorMsg = e.toString();
+      if (errorMsg.contains('Unable to resolve host') || 
+          errorMsg.contains('UNAVAILABLE') ||
+          errorMsg.contains('UnknownHostException')) {
+        print('❌ Error conectando a Firestore: Problema de red/DNS');
+        print('   💡 Solución: Verifica la conexión a internet del emulador/dispositivo');
+        print('   💡 En Android Studio: AVD Manager → Cold Boot Now');
+        print('   💡 O ejecuta: adb shell "ping -c 1 8.8.8.8" para probar conectividad');
+      } else {
+        print('❌ Error conectando a Firestore: $e');
+      }
       return false;
     }
   }

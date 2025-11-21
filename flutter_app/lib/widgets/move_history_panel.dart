@@ -36,8 +36,12 @@ class MoveHistoryPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final screenWidth = MediaQuery.of(context).size.width;
+    final isSmallScreen = screenWidth < 360;
+    final panelWidth = isSmallScreen ? (screenWidth * 0.85).toDouble() : 280.0;
+    
     return Container(
-      width: 280,
+      width: panelWidth,
       decoration: BoxDecoration(
         color: Colors.white,
         boxShadow: [
@@ -50,7 +54,7 @@ class MoveHistoryPanel extends StatelessWidget {
       child: Column(
         children: [
           Container(
-            padding: const EdgeInsets.all(16),
+            padding: EdgeInsets.all(isSmallScreen ? 12 : 16),
             decoration: BoxDecoration(
               color: Colors.blue,
               boxShadow: [
@@ -63,16 +67,16 @@ class MoveHistoryPanel extends StatelessWidget {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                const Text(
+                Text(
                   'Move History',
                   style: TextStyle(
                     color: Colors.white,
-                    fontSize: 18,
+                    fontSize: isSmallScreen ? 16 : 18,
                     fontWeight: FontWeight.bold,
                   ),
                 ),
                 IconButton(
-                  icon: const Icon(Icons.close, color: Colors.white),
+                  icon: Icon(Icons.close, color: Colors.white, size: isSmallScreen ? 20 : 24),
                   onPressed: onClose,
                 ),
               ],
@@ -80,10 +84,13 @@ class MoveHistoryPanel extends StatelessWidget {
           ),
           Expanded(
             child: moves.isEmpty
-                ? const Center(
+                ? Center(
                     child: Text(
                       'No moves yet',
-                      style: TextStyle(color: Colors.grey),
+                      style: TextStyle(
+                        color: Colors.grey,
+                        fontSize: isSmallScreen ? 13 : 14,
+                      ),
                     ),
                   )
                 : ListView.builder(
@@ -97,19 +104,28 @@ class MoveHistoryPanel extends StatelessWidget {
                       final time = DateFormat('HH:mm:ss').format(move.timestamp);
 
                       return ListTile(
+                        dense: isSmallScreen,
                         leading: CircleAvatar(
+                          radius: isSmallScreen ? 16 : 20,
                           backgroundColor:
                               symbol == 'X' ? Colors.blue : Colors.red,
                           child: Text(
                             symbol,
-                            style: const TextStyle(
+                            style: TextStyle(
                               color: Colors.white,
                               fontWeight: FontWeight.bold,
+                              fontSize: isSmallScreen ? 14 : 16,
                             ),
                           ),
                         ),
-                        title: Text('Move $moveNumber: $playerName'),
-                        subtitle: Text('$position\n$time'),
+                        title: Text(
+                          'Move $moveNumber: $playerName',
+                          style: TextStyle(fontSize: isSmallScreen ? 13 : 14),
+                        ),
+                        subtitle: Text(
+                          '$position\n$time',
+                          style: TextStyle(fontSize: isSmallScreen ? 11 : 12),
+                        ),
                         isThreeLine: true,
                       );
                     },

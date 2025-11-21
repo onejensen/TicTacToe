@@ -3,12 +3,14 @@ class User {
   final String username;
   final String email;
   final bool isEmailVerified;
+  final bool? isOnline; // null if status not available
 
   User({
     required this.id,
     required this.username,
     required this.email,
     required this.isEmailVerified,
+    this.isOnline,
   });
 
   factory User.fromJson(Map<String, dynamic> json) {
@@ -17,6 +19,7 @@ class User {
       username: json['username'],
       email: json['email'],
       isEmailVerified: json['isEmailVerified'] ?? false,
+      isOnline: json['isOnline'] as bool?,
     );
   }
 
@@ -26,6 +29,7 @@ class User {
       'username': username,
       'email': email,
       'isEmailVerified': isEmailVerified,
+      if (isOnline != null) 'isOnline': isOnline,
     };
   }
 }

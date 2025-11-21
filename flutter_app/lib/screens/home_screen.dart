@@ -21,7 +21,7 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
+class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   List<GameInvite> _invites = [];
   bool _isLoading = true;
   StreamSubscription<List<GameInvite>>? _invitesSubscription;
@@ -31,15 +31,126 @@ class _HomeScreenState extends State<HomeScreen> {
   Set<String> _processedInvites = {}; // Para evitar procesar la misma invitación múltiples veces
   Set<String> _processedRestartRequests = {}; // Para evitar procesar la misma solicitud de reinicio múltiples veces
   Set<String> _processedAbandonedGames = {}; // Para evitar procesar el mismo abandono múltiples veces
+  Timer? _lastSeenTimer;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _connectWebSocket();
     _setupInvitesStream();
     _setupAcceptedInvitesListener();
     _setupRestartRequestsListener();
     _setupAbandonedGamesListener();
+    _setUserOnline();
+    _startLastSeenTimer();
+    _checkAndReconnectToActiveGames();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _lastSeenTimer?.cancel();
+    _setUserOffline();
+    _invitesSubscription?.cancel();
+    _acceptedInvitesSubscription?.cancel();
+    _restartRequestsSubscription?.cancel();
+    _abandonedGamesSubscription?.cancel();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    super.didChangeAppLifecycleState(state);
+    final hybridService = context.read<HybridService>();
+    
+    if (state == AppLifecycleState.paused || 
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.detached) {
+      // App went to background
+      _setUserOffline();
+      _lastSeenTimer?.cancel();
+    } else if (state == AppLifecycleState.resumed) {
+      // App came to foreground - check for active games
+      _setUserOnline();
+      _startLastSeenTimer();
+      _checkAndReconnectToActiveGames();
+    }
+  }
+
+  Future<void> _setUserOnline() async {
+    if (HybridService.useFirebase) {
+      final hybridService = context.read<HybridService>();
+      await hybridService.setOnlineStatus(true);
+    }
+  }
+
+  Future<void> _setUserOffline() async {
+    if (HybridService.useFirebase) {
+      final hybridService = context.read<HybridService>();
+      await hybridService.setOnlineStatus(false);
+    }
+  }
+
+  void _startLastSeenTimer() {
+    _lastSeenTimer?.cancel();
+    if (HybridService.useFirebase) {
+      final hybridService = context.read<HybridService>();
+      // Update last seen every 30 seconds while app is active
+      _lastSeenTimer = Timer.periodic(const Duration(seconds: 30), (timer) {
+        hybridService.updateLastSeen();
+      });
+    }
+  }
+
+  /// Check for active games on app start and auto-reconnect
+  Future<void> _checkAndReconnectToActiveGames() async {
+    if (!HybridService.useFirebase) return;
+    
+    try {
+      final firebaseService = context.read<FirebaseService>();
+      final activeGames = await firebaseService.getActiveGames();
+      
+      if (activeGames.isNotEmpty && mounted) {
+        // Get the most recent active game
+        final mostRecentGame = activeGames.first;
+        final gameId = mostRecentGame['gameId'] as String?;
+        final opponentUsername = mostRecentGame['opponentUsername'] as String? ?? 'Opponent';
+        
+        if (gameId != null) {
+          print('🔄 Found active game on app start: $gameId');
+          print('   Opponent: $opponentUsername');
+          
+          // Wait a bit for the UI to initialize
+          await Future.delayed(const Duration(milliseconds: 500));
+          
+          if (mounted) {
+            // Automatically navigate to the active game
+            Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => GameScreen(
+                  gameId: gameId,
+                  currentUserId: widget.user.id,
+                ),
+              ),
+            );
+            
+            // Show notification
+            SnackbarUtils.show(
+              context,
+              'Reconnected to active game vs $opponentUsername',
+              backgroundColor: Colors.green,
+              icon: Icons.refresh,
+              duration: const Duration(seconds: 3),
+            );
+          }
+        }
+      }
+    } catch (e) {
+      print('❌ Error checking for active games on startup: $e');
+      // Don't show error to user - just log it
+    }
   }
 
   void _setupInvitesStream() {
@@ -76,15 +187,6 @@ class _HomeScreenState extends State<HomeScreen> {
       _loadInvites();
       Future.delayed(const Duration(seconds: 5), _autoRefresh);
     }
-  }
-
-  @override
-  void dispose() {
-    _invitesSubscription?.cancel();
-    _acceptedInvitesSubscription?.cancel();
-    _restartRequestsSubscription?.cancel();
-    _abandonedGamesSubscription?.cancel();
-    super.dispose();
   }
 
   void _setupAcceptedInvitesListener() {

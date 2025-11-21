@@ -53,6 +53,7 @@ class Game {
   final List<GameMove> moves;
   final DateTime? currentPlayerStartTime;
   final DateTime? gameStartTime;
+  final int originalTimeLimit;
 
   Game({
     required this.id,
@@ -66,6 +67,7 @@ class Game {
     required this.moves,
     this.currentPlayerStartTime,
     this.gameStartTime,
+    this.originalTimeLimit = 600, // Default 10 minutes
   });
 
   factory Game.fromJson(Map<String, dynamic> json) {
@@ -104,6 +106,7 @@ class Game {
       gameStartTime: json['gameStartTime'] != null
           ? DateTime.parse(json['gameStartTime'])
           : null,
+      originalTimeLimit: json['originalTimeLimit'] as int? ?? 600,
     );
   }
 }
