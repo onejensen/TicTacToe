@@ -20,7 +20,7 @@ void main() async {
       await Firebase.initializeApp();
       print('✅ Firebase initialized');
       // Ejecutar pruebas de Firebase para verificar configuración
-      await FirebaseTest.runAllTests();
+      // await FirebaseTest.runAllTests();
     } catch (e) {
       print('⚠️ Firebase initialization failed (this is OK if you haven\'t added config files yet): $e');
       print('   Para configurar Firebase, sigue las instrucciones en FIREBASE_QUICK_START.md');

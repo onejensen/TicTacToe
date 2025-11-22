@@ -50,6 +50,7 @@ class _GameScreenState extends State<GameScreen> {
   final _firestore = FirebaseFirestore.instance;
   Game? _lastStableGameState; // Last known stable game state for recovery
   bool _isRecovering = false; // Flag to prevent multiple recovery attempts
+  bool _isWaitingForRestartResponse = false;
 
   @override
   void initState() {
@@ -288,7 +289,57 @@ class _GameScreenState extends State<GameScreen> {
             } else if (_restartRequestFrom != null) {
               // La solicitud de reinicio fue cancelada o aceptada
               print('🔄 Restart request was cancelled or accepted');
+              
+              // Check if it was declined (implied by cancellation without acceptance)
               _cancelRestartRequest();
+              
+              // If we were waiting (dialog open) and request is gone, close dialog
+              if (_gameOverDialogContext != null) {
+                Navigator.of(_gameOverDialogContext!).pop();
+                _gameOverDialogContext = null;
+              }
+              
+              // If game is still completed (not active) and request is gone, it means it was declined
+              // Navigate to home
+              if (game.status == 'completed' && mounted) {
+                print('❌ Restart request disappeared and game is still completed -> Declined');
+                SnackbarUtils.show(
+                  context,
+                  'Restart request declined',
+                  backgroundColor: Colors.orange,
+                  icon: Icons.exit_to_app,
+                );
+                Navigator.of(context).popUntil((route) => route.isFirst);
+              }
+            } else if (_isWaitingForRestartResponse && restartRequest == null) {
+              // We were waiting for a response, and the request is gone
+              print('🔄 Restart request resolved (gone) while waiting for response');
+              
+              // Close the waiting dialog
+              if (_gameOverDialogContext != null) {
+                Navigator.of(_gameOverDialogContext!).pop();
+                _gameOverDialogContext = null;
+              }
+              
+              setState(() {
+                _isWaitingForRestartResponse = false;
+              });
+              
+              if (game.status == 'completed' && mounted) {
+                // Declined
+                print('❌ Restart request declined by opponent');
+                SnackbarUtils.show(
+                  context,
+                  'Restart request declined',
+                  backgroundColor: Colors.orange,
+                  icon: Icons.exit_to_app,
+                );
+                Navigator.of(context).popUntil((route) => route.isFirst);
+              } else if (game.status == 'active' && mounted) {
+                // Accepted
+                print('✅ Restart request accepted by opponent');
+                // The game reload logic below will handle the rest
+              }
             }
             
             // Si el juego terminó, mostrar diálogo (solo si no hay solicitud de reinicio activa)
@@ -469,12 +520,23 @@ class _GameScreenState extends State<GameScreen> {
           break;
         case 'restart_declined':
           _cancelRestartRequest();
+          // Close waiting dialog if open
+          if (_gameOverDialogContext != null) {
+            Navigator.of(_gameOverDialogContext!).pop();
+            _gameOverDialogContext = null;
+          }
+          
           SnackbarUtils.show(
             context,
             'Restart request declined',
             backgroundColor: Theme.of(context).colorScheme.error,
             icon: Icons.block,
           );
+          
+          // Navigate to home
+          if (mounted) {
+            Navigator.of(context).popUntil((route) => route.isFirst);
+          }
           break;
         case 'error':
           SnackbarUtils.show(
@@ -495,40 +557,106 @@ class _GameScreenState extends State<GameScreen> {
       return;
     }
 
-    // Cerrar diálogo de game over si está abierto para permitir interacción
+    // Guard: If we are already showing the dialog for this request, don't do anything
+    // This prevents flickering or re-opening if the stream emits multiple times
+    if (_restartRequestFrom == requestedBy && _gameOverDialogContext != null) {
+      print('ℹ️ Restart request dialog already visible for $requestedBy');
+      return;
+    }
+
+    // Close game over dialog if open
     if (_gameOverDialogContext != null) {
-      print('🔄 Closing game over dialog to show restart banner');
+      print('🔄 Closing game over dialog to show restart request');
       Navigator.of(_gameOverDialogContext!).pop();
       _gameOverDialogContext = null;
     }
 
-    // Cancelar timer anterior si existe
+    // Cancel previous timer if exists
     _restartTimer?.cancel();
 
-    // Lock game state and timers - stop the game timer
+    // Lock game state and timers
     _gameTimer?.cancel();
     print('🔒 Locking game state and timers due to restart request');
 
-    print('🔄 Setting restart request state');
     setState(() {
       _restartRequestFrom = requestedBy;
       _restartSecondsLeft = 30;
     });
 
+    // Start countdown for auto-decline
     _restartTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
       if (mounted) {
         setState(() {
           _restartSecondsLeft--;
           if (_restartSecondsLeft <= 0) {
-            _cancelRestartRequest();
             timer.cancel();
+            print('⏰ Restart request timed out - auto-declining');
+            _respondToRestart(false);
           }
         });
       } else {
         timer.cancel();
       }
     });
-    print('✅ Restart request banner should now be visible');
+
+    // Show modal dialog
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) {
+        _gameOverDialogContext = dialogContext; // Reuse this variable to track the dialog
+        return StatefulBuilder(
+          builder: (context, setState) {
+            return AlertDialog(
+              title: const Text('🔄 Restart Requested'),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text('Your opponent wants to play again!'),
+                  const SizedBox(height: 16),
+                  LinearProgressIndicator(
+                    value: _restartSecondsLeft / 30,
+                    backgroundColor: Colors.grey[200],
+                    valueColor: AlwaysStoppedAnimation<Color>(
+                      _restartSecondsLeft < 10 ? Colors.red : Colors.blue
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Auto-declining in $_restartSecondsLeft s',
+                    style: const TextStyle(fontSize: 12, color: Colors.grey),
+                  ),
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () {
+                    Navigator.pop(dialogContext);
+                    _gameOverDialogContext = null;
+                    _respondToRestart(false);
+                  },
+                  style: TextButton.styleFrom(foregroundColor: Colors.red),
+                  child: const Text('Decline & Exit'),
+                ),
+                ElevatedButton(
+                  onPressed: () {
+                    Navigator.pop(dialogContext);
+                    _gameOverDialogContext = null;
+                    _respondToRestart(true);
+                  },
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.green,
+                    foregroundColor: Colors.white,
+                  ),
+                  child: const Text('Accept'),
+                ),
+              ],
+            );
+          }
+        );
+      },
+    );
+    print('✅ Restart request dialog shown');
   }
 
   void _cancelRestartRequest() {
@@ -1075,20 +1203,6 @@ class _GameScreenState extends State<GameScreen> {
     }
   }
 
-  Future<void> _updateTimersInFirestore() async {
-    if (!_usingFirebase || _game == null) return;
-    
-    try {
-      final firebaseService = context.read<FirebaseService>();
-      await firebaseService.updateGameTimers(
-        widget.gameId,
-        _game!.player1.timeRemaining,
-        _game!.player2.timeRemaining,
-      );
-    } catch (e) {
-      print('❌ Error updating timers in Firestore: $e');
-    }
-  }
 
   Future<void> _handleTimeout() async {
     if (!_usingFirebase || _game == null) return;
@@ -1303,6 +1417,29 @@ class _GameScreenState extends State<GameScreen> {
     _gameTimer?.cancel();
     print('🔒 Locking game state and timers - restart request being sent');
     
+    // Show waiting dialog immediately
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) {
+        _gameOverDialogContext = dialogContext;
+        return const AlertDialog(
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              CircularProgressIndicator(),
+              SizedBox(height: 16),
+              Text('Waiting for opponent...'),
+            ],
+          ),
+        );
+      },
+    );
+
+    setState(() {
+      _isWaitingForRestartResponse = true;
+    });
+
     final firebaseService = context.read<FirebaseService>();
     final result = await firebaseService.requestRestart(widget.gameId);
     
@@ -1312,18 +1449,19 @@ class _GameScreenState extends State<GameScreen> {
     
     if (result['success']) {
       print('✅ Restart request sent successfully');
-      // Set local state to show we're waiting for opponent
-      setState(() {
-        _restartRequestFrom = widget.currentUserId; // Mark that we sent the request
-      });
-      SnackbarUtils.show(
-        context,
-        'Restart request sent',
-        backgroundColor: Theme.of(context).colorScheme.primary,
-        icon: Icons.refresh,
-      );
+      // Dialog stays open waiting for response via stream
     } else {
       print('❌ Failed to request restart: ${result['message']}');
+      // Close waiting dialog
+      if (_gameOverDialogContext != null) {
+        Navigator.of(_gameOverDialogContext!).pop();
+        _gameOverDialogContext = null;
+      }
+      
+      setState(() {
+        _isWaitingForRestartResponse = false;
+      });
+      
       // Unlock if request failed
       if (_game != null && _game!.status == 'active') {
         _startGameTimer();
@@ -1345,6 +1483,13 @@ class _GameScreenState extends State<GameScreen> {
       final wsService = context.read<WebSocketService>();
       wsService.respondToRestart(widget.gameId, accept);
       _cancelRestartRequest();
+      
+      if (!accept) {
+        print('❌ Restart declined (WebSocket) - navigating to home');
+        if (mounted) {
+          Navigator.of(context).popUntil((route) => route.isFirst);
+        }
+      }
       
       // Close game over dialog if open
       if (_gameOverDialogContext != null) {
@@ -1431,31 +1576,28 @@ class _GameScreenState extends State<GameScreen> {
         );
       }
     } else {
-      // Reject restart - treat as abandonment
-      print('❌ Restart rejected - treating as game abandonment');
-      final abandonResult = await firebaseService.abandonGame(widget.gameId);
+      // Reject restart - treat as decline
+      print('❌ Restart rejected - declining request');
+      final declineResult = await firebaseService.respondToRestart(widget.gameId, false);
       
       if (!mounted) return;
       
-      if (abandonResult['success']) {
-        // Navigate back to home - opponent will be notified via watchAbandonedGames
+      if (declineResult['success']) {
         SnackbarUtils.show(
           context,
-          'Game abandoned',
+          'Restart declined',
           backgroundColor: Colors.orange,
           icon: Icons.exit_to_app,
         );
         
-        // Navigate to home after a brief delay
-        Future.delayed(const Duration(milliseconds: 500), () {
-          if (mounted) {
-            Navigator.of(context).popUntil((route) => route.isFirst);
-          }
-        });
+        // Navigate to home immediately
+        if (mounted) {
+          Navigator.of(context).popUntil((route) => route.isFirst);
+        }
       } else {
         SnackbarUtils.show(
           context,
-          abandonResult['message'] ?? 'Failed to abandon game',
+          declineResult['message'] ?? 'Failed to decline restart',
           backgroundColor: Theme.of(context).colorScheme.error,
           icon: Icons.error_outline,
         );
@@ -1825,142 +1967,8 @@ class _GameScreenState extends State<GameScreen> {
                             ),
                           ),
                         
-                        // Restart request banner
-                        if (_restartRequestFrom != null)
-                          Container(
-                            width: double.infinity,
-                            padding: EdgeInsets.symmetric(
-                              horizontal: isSmallScreen ? 8 : 12,
-                              vertical: isSmallScreen ? 6 : 8,
-                            ),
-                            color: Colors.blue,
-                            child: isVerySmallScreen
-                              ? Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Restart request ($_restartSecondsLeft s)',
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontSize: isSmallScreen ? 13 : 16,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                            Text(
-                              'from $_restartRequestFrom',
-                              style: TextStyle(
-                                color: Colors.white70,
-                                fontSize: isSmallScreen ? 11 : 12,
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.end,
-                              children: [
-                                IconButton(
-                                  tooltip: 'Dismiss',
-                                  icon: const Icon(Icons.close, color: Colors.white, size: 20),
-                                  onPressed: () {
-                                    print('🔄 Dismiss restart request (no response)');
-                                    _cancelRestartRequest();
-                                  },
-                                ),
-                                TextButton(
-                                  onPressed: () {
-                                    print('🔄 Decline button pressed');
-                                    _respondToRestart(false);
-                                  },
-                                  style: TextButton.styleFrom(
-                                    foregroundColor: Colors.white,
-                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                                  ),
-                                  child: const Text('Decline', style: TextStyle(fontSize: 12)),
-                                ),
-                                const SizedBox(width: 4),
-                                ElevatedButton(
-                                  onPressed: () {
-                                    print('🔄 Accept button pressed');
-                                    _respondToRestart(true);
-                                  },
-                                  style: ElevatedButton.styleFrom(
-                                    backgroundColor: Colors.green,
-                                    foregroundColor: Colors.white,
-                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                                  ),
-                                  child: const Text('Accept', style: TextStyle(fontSize: 12)),
-                                ),
-                              ],
-                            ),
-                          ],
-                        )
-                      : Row(
-                          children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    'Restart request ($_restartSecondsLeft s)',
-                                    style: TextStyle(
-                                      color: Colors.white,
-                                      fontSize: isSmallScreen ? 14 : 16,
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                  ),
-                                  Text(
-                                    'from $_restartRequestFrom',
-                                    style: TextStyle(
-                                      color: Colors.white70,
-                                      fontSize: isSmallScreen ? 11 : 12,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            IconButton(
-                              tooltip: 'Dismiss',
-                              icon: Icon(Icons.close, color: Colors.white, size: isSmallScreen ? 20 : 24),
-                              onPressed: () {
-                                print('🔄 Dismiss restart request (no response)');
-                                _cancelRestartRequest();
-                              },
-                            ),
-                            TextButton(
-                              onPressed: () {
-                                print('🔄 Decline button pressed');
-                                _respondToRestart(false);
-                              },
-                              style: TextButton.styleFrom(
-                                foregroundColor: Colors.white,
-                                padding: EdgeInsets.symmetric(
-                                  horizontal: isSmallScreen ? 12 : 16,
-                                  vertical: isSmallScreen ? 6 : 8,
-                                ),
-                              ),
-                              child: Text('Decline', style: TextStyle(fontSize: isSmallScreen ? 12 : 14)),
-                            ),
-                            SizedBox(width: isSmallScreen ? 4 : 8),
-                            ElevatedButton(
-                              onPressed: () {
-                                print('🔄 Accept button pressed');
-                                _respondToRestart(true);
-                              },
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: Colors.green,
-                                foregroundColor: Colors.white,
-                                padding: EdgeInsets.symmetric(
-                                  horizontal: isSmallScreen ? 12 : 16,
-                                  vertical: isSmallScreen ? 6 : 8,
-                                ),
-                              ),
-                              child: Text('Accept', style: TextStyle(fontSize: isSmallScreen ? 12 : 14)),
-                            ),
-                          ],
-                        ),
-                          ),
-
-                        // Opponent info (sin timer, solo nombre)
-                        _buildPlayerInfo(opponent, _game!.currentTurn == opponent.id, false, showTimer: false, isSmallScreen: isSmallScreen),
+                        // Opponent info (con timer)
+                        _buildPlayerInfo(opponent, _game!.currentTurn == opponent.id, false, showTimer: true, isSmallScreen: isSmallScreen),
 
                         // Game board
                         Padding(
@@ -1977,90 +1985,9 @@ class _GameScreenState extends State<GameScreen> {
                           ),
                         ),
 
-                        // Current player info (sin timer, solo nombre)
-                        _buildPlayerInfo(currentPlayer, isMyTurn, true, showTimer: false, isSmallScreen: isSmallScreen),
+                        // Current player info (con timer)
+                        _buildPlayerInfo(currentPlayer, isMyTurn, true, showTimer: true, isSmallScreen: isSmallScreen),
                         
-                        // Current player's timer only
-                        if (_game!.status == 'active')
-                          Container(
-                            padding: EdgeInsets.all(isSmallScreen ? 8 : 12),
-                            decoration: BoxDecoration(
-                              color: Colors.grey.shade50,
-                              border: Border(
-                                top: BorderSide(color: Colors.grey.shade300),
-                                bottom: BorderSide(color: Colors.grey.shade300),
-                              ),
-                            ),
-                            child: Container(
-                              padding: EdgeInsets.all(isSmallScreen ? 8 : 12),
-                              decoration: BoxDecoration(
-                                color: isMyTurn ? Colors.blue.shade50 : Colors.grey.shade100,
-                                borderRadius: BorderRadius.circular(12),
-                                border: Border.all(
-                                  color: isMyTurn ? Colors.blue.shade300 : Colors.grey.shade300,
-                                  width: isSmallScreen ? 1.5 : 2,
-                                ),
-                              ),
-                              child: Column(
-                                children: [
-                                  Text(
-                                    'Your Time',
-                                    style: TextStyle(
-                                      fontSize: isSmallScreen ? 12 : 14,
-                                      color: Colors.grey.shade700,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                  SizedBox(height: isSmallScreen ? 6 : 8),
-                                  Row(
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    children: [
-                                      Icon(
-                                        Icons.timer,
-                                        color: isMyTurn ? Colors.blue : Colors.grey,
-                                        size: isSmallScreen ? 20 : 24,
-                                      ),
-                                      SizedBox(width: isSmallScreen ? 6 : 8),
-                                      Text(
-                                        _formatTime(myDisplayTime),
-                                        style: TextStyle(
-                                          fontSize: isSmallScreen ? 24 : 32,
-                                          fontWeight: FontWeight.bold,
-                                          color: myDisplayTime < 60 
-                                              ? Colors.red 
-                                              : (isMyTurn ? Colors.blue : Colors.grey.shade700),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                  if (isMyTurn)
-                                    Padding(
-                                      padding: EdgeInsets.only(top: isSmallScreen ? 6 : 8),
-                                      child: Text(
-                                        'Counting down...',
-                                        style: TextStyle(
-                                          fontSize: isSmallScreen ? 11 : 12,
-                                          color: Colors.blue.shade700,
-                                          fontStyle: FontStyle.italic,
-                                        ),
-                                      ),
-                                    )
-                                  else
-                                    Padding(
-                                      padding: EdgeInsets.only(top: isSmallScreen ? 6 : 8),
-                                      child: Text(
-                                        'Waiting for opponent...',
-                                        style: TextStyle(
-                                          fontSize: isSmallScreen ? 11 : 12,
-                                          color: Colors.grey.shade600,
-                                          fontStyle: FontStyle.italic,
-                                        ),
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            ),
-                          ),
 
                         // Turn indicator
                         Container(

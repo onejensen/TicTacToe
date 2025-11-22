@@ -210,12 +210,29 @@ const handleMove = async (ws, gameId, position) => {
     const isPlayer1 = game.player1.id.toString() === ws.userId;
     const symbol = isPlayer1 ? game.player1.symbol : game.player2.symbol;
 
+    // Calculate time taken for the move
+    const now = new Date();
+    let timeSpent = 0;
+    
+    if (game.currentPlayerStartTime) {
+      timeSpent = Math.floor((now - new Date(game.currentPlayerStartTime)) / 1000);
+      // Ensure non-negative and reasonable
+      if (timeSpent < 0) timeSpent = 0;
+    }
+    
+    // Update player's remaining time
+    if (isPlayer1) {
+      game.player1.timeRemaining = Math.max(0, game.player1.timeRemaining - timeSpent);
+    } else {
+      game.player2.timeRemaining = Math.max(0, game.player2.timeRemaining - timeSpent);
+    }
+
     // Make move
     game.board[position] = symbol;
     game.moves.push({
       player: ws.userId,
       position,
-      timestamp: new Date()
+      timestamp: now
     });
 
     // Check for winner
@@ -258,6 +275,10 @@ const handleMove = async (ws, gameId, position) => {
 
     // Switch turn
     game.currentTurn = isPlayer1 ? game.player2.id : game.player1.id;
+    
+    // Set start time for the next player
+    game.currentPlayerStartTime = new Date();
+    
     await game.save();
 
     // Broadcast move to both players
@@ -367,7 +388,8 @@ const handleRestartResponse = async (ws, gameId, accept) => {
             restartRequest: null,
             completedAt: null,
             disconnectedPlayer: null,
-            disconnectedAt: null
+            disconnectedAt: null,
+            currentPlayerStartTime: new Date() // Initialize start time for new game
           }
         }
       );
@@ -558,17 +580,38 @@ const startGameTimer = (gameId) => {
         return;
       }
 
-      // Decrease time for BOTH players simultaneously so they see the same timer
-      game.player1.timeRemaining -= 1;
-      game.player2.timeRemaining -= 1;
+      // Calculate current time remaining based on start time
+      // We do NOT update the DB every second, we just check for timeout
+      // and broadcast the calculated time to keep clients in sync
+      
+      const now = new Date();
+      let timeSpent = 0;
+      
+      if (game.currentPlayerStartTime) {
+        timeSpent = Math.floor((now - new Date(game.currentPlayerStartTime)) / 1000);
+      }
+      
+      let player1Time = game.player1.timeRemaining;
+      let player2Time = game.player2.timeRemaining;
+      
+      // Only decrement the current player's time
+      if (game.currentTurn.toString() === game.player1.id.toString()) {
+        player1Time = Math.max(0, game.player1.timeRemaining - timeSpent);
+      } else {
+        player2Time = Math.max(0, game.player2.timeRemaining - timeSpent);
+      }
       
       // Check for timeouts
-      if (game.player1.timeRemaining <= 0) {
+      if (player1Time <= 0) {
         // Player 1 timeout
         game.status = 'completed';
         game.winner = game.player2.id;
         game.result = 'timeout';
         game.completedAt = new Date();
+        // Update the final times
+        game.player1.timeRemaining = 0;
+        game.player2.timeRemaining = player2Time;
+        
         await game.save();
         
         stopGameTimer(gameId);
@@ -581,12 +624,16 @@ const startGameTimer = (gameId) => {
         return;
       }
       
-      if (game.player2.timeRemaining <= 0) {
+      if (player2Time <= 0) {
         // Player 2 timeout
         game.status = 'completed';
         game.winner = game.player1.id;
         game.result = 'timeout';
         game.completedAt = new Date();
+        // Update the final times
+        game.player1.timeRemaining = player1Time;
+        game.player2.timeRemaining = 0;
+        
         await game.save();
         
         stopGameTimer(gameId);
@@ -599,14 +646,27 @@ const startGameTimer = (gameId) => {
         return;
       }
 
-      await game.save();
-
+      // We don't save every second anymore to reduce DB writes
+      // But we do broadcast the calculated times so clients can sync if they drift
+      // broadcastToGame(gameId, {
+      //   type: 'time_update',
+      //   player1Time: player1Time,
+      //   player2Time: player2Time
+      // });
+      
+      // Actually, let's broadcast every 5 seconds or so to ensure sync, 
+      // but for now let's just rely on the client's timer and the server's timeout check.
+      // If we broadcast every second, it might be too much traffic.
+      // But the user requested "synchronous, no delay".
       // Broadcast time update to both players so they see synchronized timers
+      // We send the BASE time (stored in DB), not the calculated time.
+      // The client will subtract (now - currentPlayerStartTime) from this base time.
       broadcastToGame(gameId, {
         type: 'time_update',
         player1Time: game.player1.timeRemaining,
         player2Time: game.player2.timeRemaining
       });
+
     } catch (error) {
       console.error('Timer error:', error);
       stopGameTimer(gameId);
@@ -614,7 +674,7 @@ const startGameTimer = (gameId) => {
   }, 1000);
 
   gameTimers.set(gameId, interval);
-  console.log(`⏰ Timer started for game ${gameId} - counting down for both players`);
+  console.log(`⏰ Timer started for game ${gameId} - monitoring timeouts`);
 };
 
 const stopGameTimer = (gameId) => {

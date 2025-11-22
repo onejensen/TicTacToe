@@ -1069,7 +1069,7 @@ class FirebaseService {
         print('   Time limit: $timeLimit');
         
         // Actualizar el juego completamente - usar set con merge para asegurar que se limpia todo
-        // Primero actualizar los campos principales
+        // Realizar una única actualización atómica para evitar estados intermedios
         await _firestore.collection('games').doc(gameId).update({
           'board': ['', '', '', '', '', '', '', '', ''],
           'currentTurn': player1Id,
@@ -1089,10 +1089,7 @@ class FirebaseService {
             'symbol': player2Data['symbol'],
             'timeRemaining': timeLimit,
           },
-        });
-        
-        // Eliminar campos opcionales que pueden quedar de la partida anterior
-        await _firestore.collection('games').doc(gameId).update({
+          // Eliminar campos de la partida anterior en la misma operación
           'winner': FieldValue.delete(),
           'result': FieldValue.delete(),
           'restartRequest': FieldValue.delete(),

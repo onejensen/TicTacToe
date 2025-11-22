@@ -46,6 +46,7 @@ const gameSchema = new mongoose.Schema({
     requestedAt: Date,
     expiresAt: Date
   },
+  currentPlayerStartTime: Date,
   disconnectedPlayer: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'User'
