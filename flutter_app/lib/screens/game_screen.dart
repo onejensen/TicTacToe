@@ -2100,25 +2100,28 @@ class _GameScreenState extends State<GameScreen> {
           ),
           // Solo mostrar el timer si showTimer es true (por defecto true para compatibilidad)
           if (showTimer)
-            Container(
-              padding: EdgeInsets.symmetric(
-                horizontal: isSmallScreen ? 12 : 16,
-                vertical: isSmallScreen ? 6 : 8,
-              ),
-              decoration: BoxDecoration(
-                color: player.timeRemaining < 60 ? Colors.red : Colors.white,
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(
-                  color: isActive ? Colors.blue : Colors.grey,
-                  width: isSmallScreen ? 1.5 : 2,
+            ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 70),
+              child: Container(
+                padding: EdgeInsets.symmetric(
+                  horizontal: isSmallScreen ? 12 : 16,
+                  vertical: isSmallScreen ? 6 : 8,
                 ),
-              ),
-              child: Text(
-                _formatTime(displayTime),
-                style: TextStyle(
-                  fontSize: isSmallScreen ? 16 : 20,
-                  fontWeight: FontWeight.bold,
-                  color: displayTime < 60 ? Colors.white : Colors.black,
+                decoration: BoxDecoration(
+                  color: displayTime < 60 ? Colors.red : Colors.white,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: isActive ? Colors.blue : Colors.grey,
+                    width: isSmallScreen ? 1.5 : 2,
+                  ),
+                ),
+                child: Text(
+                  _formatTime(max(0, displayTime)),
+                  style: TextStyle(
+                    fontSize: isSmallScreen ? 16 : 20,
+                    fontWeight: FontWeight.bold,
+                    color: displayTime < 60 ? Colors.white : Colors.black,
+                  ),
                 ),
               ),
             ),
