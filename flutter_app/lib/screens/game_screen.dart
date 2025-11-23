@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'dart:async';
@@ -41,6 +42,7 @@ class _GameScreenState extends State<GameScreen> {
   int _player1DisplayTime = 0;
   int _player2DisplayTime = 0;
   DateTime? _currentPlayerStartTime; // From Firestore - when current player's turn started
+  Duration _serverTimeOffset = Duration.zero; // Offset between server time and local time
   String? _disconnectedPlayerId; // ID of disconnected player
   DateTime? _disconnectedAt; // When disconnection was detected
   Timer? _disconnectionTimer; // Timer for 2-minute countdown
@@ -67,6 +69,15 @@ class _GameScreenState extends State<GameScreen> {
     } catch (e, stackTrace) {
       _handleCriticalError('Initialization error: $e');
     }
+
+    // DEBUG: Simulate a crash to test error recovery
+    
+    // if (!kReleaseMode) {
+    //   WidgetsBinding.instance.addPostFrameCallback((_) {
+    //     print('💣 Simulating debug crash...');
+    //     throw Exception("Debug rendering crash");
+    //   });
+    // }
   }
 
   void _checkFirebaseAndJoin() {
@@ -686,20 +697,27 @@ class _GameScreenState extends State<GameScreen> {
       final turnChanged = previousTurn != null && previousTurn != currentTurn;
       final isFirstInit = _game == null;
       
-      // If turn changed, immediately set start time to NOW (don't wait for Firestore)
-      // This ensures the timer starts counting immediately
-      if (turnChanged) {
-        _currentPlayerStartTime = DateTime.now();
-        print('🔄 Turn changed: ${previousTurn} -> ${currentTurn}');
-        print('   Setting turn start time to NOW (immediate)');
-      } else if (game.currentPlayerStartTime != null) {
-        // Use Firestore's timestamp if available (for accuracy)
-        _currentPlayerStartTime = game.currentPlayerStartTime;
+      // ALWAYS use Firestore's server timestamp for synchronization
+      // Calculate server time offset to compensate for local clock differences
+      if (game.currentPlayerStartTime != null) {
+        final serverTime = game.currentPlayerStartTime!;
+        final localTime = DateTime.now();
+        
+        // Calculate offset: how much to add to local time to get server time
+        _serverTimeOffset = serverTime.difference(localTime);
+        _currentPlayerStartTime = serverTime;
+        
+        if (turnChanged) {
+          print('🔄 Turn changed: ${previousTurn} -> ${currentTurn}');
+          print('   Server timestamp: $serverTime');
+          print('   Local timestamp: $localTime');
+          print('   Time offset: ${_serverTimeOffset.inSeconds}s');
+        }
       } else if (_currentPlayerStartTime == null) {
-        // Fallback if not set yet (first init)
         _currentPlayerStartTime = DateTime.now();
+        _serverTimeOffset = Duration.zero;
+        print('⚠️ Warning: Using local time as fallback');
       }
-      // If turn didn't change, keep existing _currentPlayerStartTime
       
       print('⏰ Timer state updated:');
       print('   Player1 timeRemaining: ${game.player1.timeRemaining}s');
@@ -729,21 +747,26 @@ class _GameScreenState extends State<GameScreen> {
     
     // If restart request is active, lock timers (don't update)
     if (_restartRequestFrom != null) {
-      print('🔒 Timer locked due to restart request - not updating');
+      print('🔒🔒🔒 TIMER LOCKED - RESTART REQUEST 🔒🔒🔒');
       return;
     }
     
     // If opponent is disconnected, lock timers (don't update)
     if (_disconnectedPlayerId != null) {
-      print('🔒 Timer locked due to opponent disconnection - not updating');
+      print('🔒🔒🔒 TIMER LOCKED - OPPONENT DISCONNECTED: $_disconnectedPlayerId 🔒🔒🔒');
       return;
     }
     
-    // Calculate elapsed time since current player's turn started
+    print('▶️ Timer running normally');
+    
+    // Calculate elapsed time using server-time-compensated local time
+    // This provides smooth countdown while maintaining synchronization
     int elapsed = 0;
     if (_currentPlayerStartTime != null) {
-      elapsed = DateTime.now().difference(_currentPlayerStartTime!).inSeconds;
-      elapsed = max(0, elapsed); // Ensure non-negative
+      // Adjust local time by server offset for accurate calculation
+      final adjustedNow = DateTime.now().add(_serverTimeOffset);
+      elapsed = adjustedNow.difference(_currentPlayerStartTime!).inSeconds;
+      elapsed = max(0, elapsed);
     }
     
     // Get player IDs
@@ -751,21 +774,15 @@ class _GameScreenState extends State<GameScreen> {
     final player2Id = game.player2.id;
     final currentTurnId = game.currentTurn;
     
-    // Calculate displayed times:
-    // - Active player: timeRemaining - elapsed (counts down)
-    // - Inactive player: timeRemaining (paused)
+    // Calculate displayed times with server-compensated elapsed time
     int player1Time = game.player1.timeRemaining;
     int player2Time = game.player2.timeRemaining;
     
     if (currentTurnId == player1Id) {
-      // Player 1's turn - count down their timer
       player1Time = max(0, game.player1.timeRemaining - elapsed);
-      // Player 2's timer is paused
       player2Time = game.player2.timeRemaining;
     } else if (currentTurnId == player2Id) {
-      // Player 2's turn - count down their timer
       player2Time = max(0, game.player2.timeRemaining - elapsed);
-      // Player 1's timer is paused
       player1Time = game.player1.timeRemaining;
     }
     
@@ -797,24 +814,19 @@ class _GameScreenState extends State<GameScreen> {
     
     print('⏰ Starting timer for game: ${_game!.id}');
     
-    // Update immediately (don't wait for first update)
+    // Update immediately
     _updateDisplayedTimes(_game!);
     
-    // Start periodic timer to update display every 100ms for smooth updates
-    // We calculate elapsed time locally using Firestore's currentPlayerStartTime
-    _gameTimer = Timer.periodic(const Duration(milliseconds: 100), (timer) {
+    // Start periodic timer with server-time-compensated calculations
+    _gameTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
       if (!mounted || _game == null || _game!.status != 'active') {
         timer.cancel();
         _gameTimer = null;
         return;
       }
-      
-      // Update display using current game state
       _updateDisplayedTimes(_game!);
     });
   }
-
-  // Removed _updateDisplayedTimes - we just use Firestore values directly
 
   void _checkOpponentConnection(Game game, FirebaseService firebaseService) {
     if (game.status != 'active') {
@@ -892,19 +904,36 @@ class _GameScreenState extends State<GameScreen> {
     });
   }
 
-  void _handleOpponentDisconnection(String opponentId, Game game) {
+  void _handleOpponentDisconnection(String opponentId, Game game) async {
     print('🔌 Opponent disconnected: $opponentId');
     
     // Stop game timer
     _gameTimer?.cancel();
     
-    // Set disconnection state
+    final disconnectionTime = DateTime.now();
+    
+    // Set disconnection state locally
     setState(() {
       _disconnectedPlayerId = opponentId;
-      _disconnectedAt = DateTime.now();
+      _disconnectedAt = disconnectionTime;
       _disconnectionSecondsLeft = 120; // 2 minutes
       _connectionStatus = 'Opponent disconnected. Waiting for reconnection...';
     });
+    
+    // Store disconnection state in Firestore so timer calculation can account for it
+    if (_usingFirebase) {
+      try {
+        final firebaseService = context.read<FirebaseService>();
+        await firebaseService.setDisconnectionState(
+          widget.gameId,
+          opponentId,
+          disconnectionTime,
+        );
+        print('✅ Disconnection state stored in Firestore');
+      } catch (e) {
+        print('❌ Error storing disconnection state: $e');
+      }
+    }
     
     // Start 2-minute countdown
     _disconnectionTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
@@ -918,7 +947,7 @@ class _GameScreenState extends State<GameScreen> {
         
         final minutes = _disconnectionSecondsLeft ~/ 60;
         final seconds = _disconnectionSecondsLeft % 60;
-        _connectionStatus = 'Opponent disconnected. Reconnecting in ${minutes}:${seconds.toString().padLeft(2, '0')}...';
+        _connectionStatus = 'Opponent disconnected. Reconnecting in ${minutes}:${seconds.toString().padLeft(2, '0')}';
       });
       
       if (_disconnectionSecondsLeft <= 0) {
@@ -929,8 +958,33 @@ class _GameScreenState extends State<GameScreen> {
     });
   }
 
-  void _handleOpponentReconnection() {
+  void _handleOpponentReconnection() async {
     print('✅ Opponent reconnected - resuming game automatically');
+    
+    // Calculate how long the opponent was disconnected (for logging only)
+    if (_disconnectedAt != null) {
+      final disconnectionDuration = DateTime.now().difference(_disconnectedAt!);
+      print('   Opponent was disconnected for: ${disconnectionDuration.inSeconds} seconds');
+    }
+    
+    // Clear disconnection state from Firestore
+    if (_usingFirebase) {
+      try {
+        final firebaseService = context.read<FirebaseService>();
+        await firebaseService.setDisconnectionState(
+          widget.gameId,
+          null,
+          null,
+        );
+        print('✅ Disconnection state cleared from Firestore');
+      } catch (e) {
+        print('❌ Error clearing disconnection state: $e');
+      }
+    }
+    
+    // DO NOT adjust timer - it should resume exactly where it was paused
+    // The timer was locked during disconnection, so it will continue from the same value
+    print('   Timer will resume from paused value (no adjustment needed)');
     
     // Cancel disconnection timer
     _disconnectionTimer?.cancel();
@@ -944,7 +998,7 @@ class _GameScreenState extends State<GameScreen> {
       _connectionStatus = null;
     });
     
-    // Restart game timer
+    // Restart game timer - it will continue counting from where it was paused
     if (_game != null && _game!.status == 'active') {
       _startGameTimer();
     }
@@ -1260,9 +1314,14 @@ class _GameScreenState extends State<GameScreen> {
 
   Future<void> _makeMoveFirebase(int position) async {
     if (_game == null) return;
-    
-    try {
-      print('🎯 Making move at position: $position');
+  
+  try {
+    // DEBUG: Simulate non-critical error to test recovery
+    if (!kReleaseMode) {
+      throw Exception("Simulated non-critical error during move");
+    }
+
+    print('🎯 Making move at position: $position');
       
       // Optimistically update the board and switch turn immediately
       // This makes the UI feel instant, then Firestore will confirm/update

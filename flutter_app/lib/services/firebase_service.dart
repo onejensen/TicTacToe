@@ -1,3 +1,4 @@
+import 'dart:math';
 import 'package:firebase_auth/firebase_auth.dart' as firebase_auth;
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../models/user.dart';
@@ -784,17 +785,35 @@ class FirebaseService {
       final isDraw = winnerSymbol == null && board.every((cell) => cell.isNotEmpty);
 
       // Calcular tiempo transcurrido desde el inicio del turno actual
+      // Si hay una desconexión activa, NO deducir tiempo (juego pausado)
       final currentPlayerStartTime = gameData['currentPlayerStartTime'] as Timestamp?;
+      final disconnectionStartTime = gameData['disconnectionStartTime'] as Timestamp?;
+      final disconnectedPlayerId = gameData['disconnectedPlayerId'] as String?;
       final timeLimit = gameData['originalTimeLimit'] as int? ?? 600;
       int elapsedSeconds = 0;
-      if (currentPlayerStartTime != null) {
+      
+      print('🔍 makeMove - Checking disconnection state:');
+      print('   disconnectedPlayerId: $disconnectedPlayerId');
+      print('   disconnectionStartTime: $disconnectionStartTime');
+      print('   currentPlayerStartTime: $currentPlayerStartTime');
+      
+      if (currentPlayerStartTime != null && disconnectionStartTime == null) {
+        // No hay desconexión - calcular tiempo normal
         elapsedSeconds = DateTime.now().difference(currentPlayerStartTime.toDate()).inSeconds;
+        elapsedSeconds = max(0, elapsedSeconds); // Ensure non-negative
+        print('   ✅ No disconnection - elapsed time: ${elapsedSeconds}s');
+      } else if (disconnectionStartTime != null) {
+        // Hay una desconexión activa - NO deducir tiempo (juego pausado)
+        elapsedSeconds = 0;
+        print('   ⏸️ Game paused due to disconnection - no time deducted');
       }
       
       // Actualizar tiempo restante del jugador actual antes de cambiar turno
       final currentPlayerTimeRemaining = isPlayer1 
           ? (gameData['player1']['timeRemaining'] as int? ?? timeLimit) - elapsedSeconds
           : (gameData['player2']['timeRemaining'] as int? ?? timeLimit) - elapsedSeconds;
+      
+      print('   Current player time remaining after move: ${currentPlayerTimeRemaining}s');
       
       // Actualizar juego
       final updateData = <String, dynamic>{
@@ -1173,6 +1192,68 @@ class FirebaseService {
       });
     } catch (e) {
       print('Error updating timers: $e');
+    }
+  }
+
+  /// Adjust turn start time after reconnection to preserve timer accuracy
+  /// This adds the disconnection duration to the current turn start time
+  Future<void> adjustTurnStartTimeAfterReconnection(String gameId, int disconnectionDurationSeconds) async {
+    try {
+      final gameDoc = await _firestore.collection('games').doc(gameId).get();
+      if (!gameDoc.exists) {
+        print('❌ Game not found: $gameId');
+        return;
+      }
+
+      final gameData = gameDoc.data()!;
+      final currentPlayerStartTime = gameData['currentPlayerStartTime'] as Timestamp?;
+      
+      if (currentPlayerStartTime == null) {
+        print('⚠️ No currentPlayerStartTime found, cannot adjust');
+        return;
+      }
+
+      // Calculate new start time by adding the disconnection duration
+      final oldStartTime = currentPlayerStartTime.toDate();
+      final newStartTime = oldStartTime.add(Duration(seconds: disconnectionDurationSeconds));
+      
+      print('🔧 Adjusting turn start time in Firestore:');
+      print('   Old: $oldStartTime');
+      print('   New: $newStartTime');
+      print('   Adjustment: +${disconnectionDurationSeconds}s');
+
+      await _firestore.collection('games').doc(gameId).update({
+        'currentPlayerStartTime': Timestamp.fromDate(newStartTime),
+      });
+      
+      print('✅ Turn start time adjusted in Firestore');
+    } catch (e) {
+      print('❌ Error adjusting turn start time: $e');
+    }
+  }
+
+  /// Set or clear disconnection state in Firestore
+  /// When a player disconnects, stores the disconnection timestamp
+  /// When they reconnect, clears the disconnection state
+  Future<void> setDisconnectionState(String gameId, String? disconnectedPlayerId, DateTime? disconnectionTime) async {
+    try {
+      if (disconnectedPlayerId != null && disconnectionTime != null) {
+        // Player disconnected - store disconnection state
+        await _firestore.collection('games').doc(gameId).update({
+          'disconnectedPlayerId': disconnectedPlayerId,
+          'disconnectionStartTime': Timestamp.fromDate(disconnectionTime),
+        });
+        print('🔌 Disconnection state stored in Firestore: player=$disconnectedPlayerId, time=$disconnectionTime');
+      } else {
+        // Player reconnected - clear disconnection state
+        await _firestore.collection('games').doc(gameId).update({
+          'disconnectedPlayerId': FieldValue.delete(),
+          'disconnectionStartTime': FieldValue.delete(),
+        });
+        print('✅ Disconnection state cleared from Firestore');
+      }
+    } catch (e) {
+      print('❌ Error setting disconnection state: $e');
     }
   }
 
